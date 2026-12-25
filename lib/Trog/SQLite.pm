@@ -42,6 +42,13 @@ A schema file holds the first version of the schema, version 0.  Write each
 statement in it so that it can run again, such as C<CREATE TABLE IF NOT EXISTS>,
 because C<dbh> applies it on every new handle.
 
+C<dbh> applies the schema file in one C<BEGIN IMMEDIATE> transaction.  When two
+processes open the database at the same time, the second one waits until the
+first one has applied the whole file.  So a pair of statements such as
+C<DROP TRIGGER IF EXISTS> and C<CREATE TRIGGER> is safe: no other process runs
+its own pair between the two.  A schema file that fails changes nothing.  Like
+an update file, a schema file must not hold C<BEGIN> or C<COMMIT>.
+
 A change to the schema after the first version goes in an update file beside
 it.  Each update has a number, from 1 up with no gaps, and its name is the name
 of the schema with that number:
@@ -157,7 +164,7 @@ sub dbh {
     $db->do('PRAGMA synchronous = NORMAL');
 
     if ($schema) {
-        apply( $db, $schema );
+        transaction( $db, sub { apply( $db, $schema ) } );
         update( $db, $schema );
     }
 
