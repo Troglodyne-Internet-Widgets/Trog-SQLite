@@ -31,6 +31,13 @@ A schema file holds the first version of the schema, version 0.  Write each
 statement in it so that it can run again, such as `CREATE TABLE IF NOT EXISTS`,
 because `dbh` applies it on every new handle.
 
+`dbh` applies the schema file in one `BEGIN IMMEDIATE` transaction.  When two
+processes open the database at the same time, the second one waits until the
+first one has applied the whole file.  So a pair of statements such as
+`DROP TRIGGER IF EXISTS` and `CREATE TRIGGER` is safe: no other process runs
+its own pair between the two.  A schema file that fails changes nothing.  Like
+an update file, a schema file must not hold `BEGIN` or `COMMIT`.
+
 A change to the schema after the first version goes in an update file beside
 it.  Each update has a number, from 1 up with no gaps, and its name is the name
 of the schema with that number:
@@ -120,7 +127,7 @@ the check reported, one on each line.
 Runs every statement in the SQL file `$file` on the handle `$db`, and returns
 1\.  Dies if the file cannot be read, or if a statement fails.
 
-## @updates = updates($schema)
+## updates($schema)
 
 Returns the update files of the schema file `$schema`, as a list of
 `[ $version, $path ]` pairs in the order of their versions.  See
@@ -129,18 +136,30 @@ Returns the update files of the schema file `$schema`, as a list of
 Dies if the versions have a gap, such as a `v3` with no `v2`, because then one
 of the files is misnamed or missing, and running the others would skip it.
 
-## $version = schema\_version($db)
+```perl
+my @updates = updates($schema);
+```
+
+## schema\_version($db)
 
 Returns the version of the schema that the database of `$db` records.  It makes
 the table that records it, with one row and a version of 0, if the database has
 none.
 
-## $version = update($db, $schema)
+```perl
+my $version = schema_version($db);
+```
+
+## update($db, $schema)
 
 Runs each update of `$schema` that the database of `$db` has not run, as
 ["Schema updates"](#schema-updates) says, and returns the version of the database afterwards.
 `dbh` calls this.  Dies with the name of the file if an update fails, and that
 update then changes nothing.
+
+```perl
+my $version = update($db, $schema);
+```
 
 ## forget()
 
@@ -230,6 +249,7 @@ Current Maintainers:
 # CONTRIBUTORS
 
 - troglodyne-bot <morpheus@troglodyne.net>
+- troglodyne-bot <troglodyne-bot@users.noreply.github.com>
 - troglodyne-robot <trogbot@troglodyne.net>
 
 # COPYRIGHT AND LICENSE
