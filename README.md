@@ -4,7 +4,7 @@ Trog::SQLite - An SQLite handle with its schema applied, its updates run, and it
 
 # VERSION
 
-version 0.006
+version 0.007
 
 # SYNOPSIS
 
@@ -70,10 +70,16 @@ update can rebuild a table that other tables refer to.  After each update,
 
 ## dbh($schema, $dbname, \\%options)
 
-Returns a handle to the database in the file `$dbname`, which is made if it
-does not exist.  If you give `$schema`, its DDL and its updates are applied
-first, as ["Schema updates"](#schema-updates) says.  Omit `$schema` for a database that already
-has its schema.
+Opens the database in the file `$dbname`, which is made if it does not
+exist.  If you give `$schema`, its DDL and its updates are applied first, as
+["Schema updates"](#schema-updates) says.  Omit `$schema` for a database that already has its
+schema.
+
+Returns a DBI::db object, the handle.
+
+```perl
+my $dbh = Trog::SQLite::dbh( 'schema/app.sql', '/var/lib/app/app.db', { integrity_check => 1 } );
+```
 
 `%options` is optional.  It has one key:
 
@@ -110,28 +116,48 @@ that it already wrote to the WAL.
 
 ## wal($db)
 
-Sets the journal mode of the handle `$db` to WAL, and returns 1.  When another
+Sets the journal mode of the handle `$db` to WAL.  When another
 connection holds a write lock, SQLite fails the change at once with
 `SQLITE_BUSY` and does not wait for `busy_timeout`.  So this tries again
 every `$WAL_DELAY` seconds, for as long as `$BUSY_TIMEOUT` says.  Dies with
 the last error when the lock outlasts that, and at once on any other error.
 
+Returns Int, 1.
+
+```
+Trog::SQLite::wal($dbh);
+```
+
 ## integrity\_check($db)
 
-Runs `PRAGMA integrity_check` on the handle `$db`, and returns 1 if it
-reports `ok`.  Otherwise dies with the name of the file and every problem that
-the check reported, one on each line.
+Runs `PRAGMA integrity_check` on the handle `$db`.  If it reports anything
+but `ok`, dies with the name of the file and every problem that the check
+reported, one on each line.
+
+Returns Int, 1.
+
+```
+Trog::SQLite::integrity_check($dbh);
+```
 
 ## apply($db, $file)
 
-Runs every statement in the SQL file `$file` on the handle `$db`, and returns
-1\.  Dies if the file cannot be read, or if a statement fails.
+Runs every statement in the SQL file `$file` on the handle `$db`.  Dies if
+the file cannot be read, or if a statement fails.
+
+Returns Int, 1.
+
+```
+Trog::SQLite::apply( $dbh, 'schema/app.sql' );
+```
 
 ## updates($schema)
 
-Returns the update files of the schema file `$schema`, as a list of
-`[ $version, $path ]` pairs in the order of their versions.  See
+Finds the update files of the schema file `$schema`.  See
 ["Schema updates"](#schema-updates).
+
+Returns a list of ArrayRef, one `[ $version, $path ]` pair for each update
+file, in the order of their versions.
 
 Dies if the versions have a gap, such as a `v3` with no `v2`, because then one
 of the files is misnamed or missing, and running the others would skip it.
@@ -142,9 +168,11 @@ my @updates = updates($schema);
 
 ## schema\_version($db)
 
-Returns the version of the schema that the database of `$db` records.  It makes
+Reads the version of the schema that the database of `$db` records.  It makes
 the table that records it, with one row and a version of 0, if the database has
 none.
+
+Returns Int, the version.
 
 ```perl
 my $version = schema_version($db);
@@ -153,9 +181,10 @@ my $version = schema_version($db);
 ## update($db, $schema)
 
 Runs each update of `$schema` that the database of `$db` has not run, as
-["Schema updates"](#schema-updates) says, and returns the version of the database afterwards.
-`dbh` calls this.  Dies with the name of the file if an update fails, and that
-update then changes nothing.
+["Schema updates"](#schema-updates) says.  `dbh` calls this.  Dies with the name of the file
+if an update fails, and that update then changes nothing.
+
+Returns Int, the version of the database afterwards.
 
 ```perl
 my $version = update($db, $schema);
@@ -163,12 +192,18 @@ my $version = update($db, $schema);
 
 ## forget()
 
-Drops the cached handles and returns 1, so that the next `dbh` for each file
-opens a new handle.  `dbh` calls this itself in a forked child.
+Drops the cached handles, so that the next `dbh` for each file opens a new
+handle.  `dbh` calls this itself in a forked child.
+
+Returns Int, 1.
+
+```
+Trog::SQLite::forget();
+```
 
 ## transaction($db, $work)
 
-Runs the sub `$work` in one transaction on the handle `$db`, and returns 1.
+Runs the sub `$work` in one transaction on the handle `$db`.
 If `$work` dies, the transaction is rolled back, and this dies with the error
 of `$work`.
 
@@ -176,10 +211,16 @@ If `$db` is already in a transaction, `$work` runs in that one, and the code
 that began it commits it or rolls it back.  So a sub that needs a transaction
 can call this whether or not its caller began one.
 
+Returns Int, 1.
+
+```perl
+Trog::SQLite::transaction( $dbh, sub { $dbh->do('DELETE FROM tags') } );
+```
+
 ## do\_with\_update\_hook($db, $hook, $sql, @bind)
 
 Runs `$sql` with `@bind` on the handle `$db`, with the sub `$hook` as its
-update hook, and returns what `do` returns.  Then it puts back the update hook
+update hook.  Then it puts back the update hook
 that `$db` had before, also when `$sql` dies, and dies with that error.
 
 SQLite calls `$hook` once for each row that the statement inserts, updates or
@@ -208,9 +249,12 @@ which it does without visiting the rows.
 The hook belongs to the handle, and `dbh` gives every caller in a process the
 same handle for a file.  That is why the one before is put back.
 
-## bulk\_insert($dbh, $table, \\@keys, $action, @values)
+Returns Str, what `do` returns: the number of rows, or `0E0` for none.
 
-Inserts `@values` into the columns `@keys` of `$table`, and returns 1.
+## bulk\_insert($db, $table, \\@keys, $action, @values)
+
+Inserts `@values` into the columns `@keys` of `$table`, with the handle
+`$db`.
 `@values` is one row after another, each with one value for each key:
 
 ```perl
@@ -231,6 +275,12 @@ large `@values` into batches that fit in memory.
 Dies if `$action` is not one of those, if `@keys` is empty, or if the number
 of values is not a multiple of the number of keys.
 
+Returns Int, 1.
+
+```
+Trog::SQLite::bulk_insert( $dbh, 'tags', [qw{post tag}], 'IGNORE', 1, 'perl', 1, 'sqlite' );
+```
+
 # BUGS
 
 Please report any bugs or feature requests on the bugtracker website
@@ -249,7 +299,6 @@ Current Maintainers:
 # CONTRIBUTORS
 
 - troglodyne-bot <morpheus@troglodyne.net>
-- troglodyne-bot <troglodyne-bot@users.noreply.github.com>
 - troglodyne-robot <trogbot@troglodyne.net>
 
 # COPYRIGHT AND LICENSE
