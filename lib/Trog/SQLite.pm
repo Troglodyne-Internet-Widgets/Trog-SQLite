@@ -79,10 +79,14 @@ C<PRAGMA foreign_key_check> must report nothing, or the update is rolled back.
 
 =head2 dbh($schema, $dbname, \%options)
 
-Returns a handle to the database in the file C<$dbname>, which is made if it
-does not exist.  If you give C<$schema>, its DDL and its updates are applied
-first, as L</Schema updates> says.  Omit C<$schema> for a database that already
-has its schema.
+Opens the database in the file C<$dbname>, which is made if it does not
+exist.  If you give C<$schema>, its DDL and its updates are applied first, as
+L</Schema updates> says.  Omit C<$schema> for a database that already has its
+schema.
+
+Returns a DBI::db object, the handle.
+
+    my $dbh = Trog::SQLite::dbh( 'schema/app.sql', '/var/lib/app/app.db', { integrity_check => 1 } );
 
 C<%options> is optional.  It has one key:
 
@@ -178,11 +182,15 @@ sub dbh {
 
 =head2 wal($db)
 
-Sets the journal mode of the handle C<$db> to WAL, and returns 1.  When another
+Sets the journal mode of the handle C<$db> to WAL.  When another
 connection holds a write lock, SQLite fails the change at once with
 C<SQLITE_BUSY> and does not wait for C<busy_timeout>.  So this tries again
 every C<$WAL_DELAY> seconds, for as long as C<$BUSY_TIMEOUT> says.  Dies with
 the last error when the lock outlasts that, and at once on any other error.
+
+Returns Int, 1.
+
+    Trog::SQLite::wal($dbh);
 
 =cut
 
@@ -204,9 +212,13 @@ sub wal {
 
 =head2 integrity_check($db)
 
-Runs C<PRAGMA integrity_check> on the handle C<$db>, and returns 1 if it
-reports C<ok>.  Otherwise dies with the name of the file and every problem that
-the check reported, one on each line.
+Runs C<PRAGMA integrity_check> on the handle C<$db>.  If it reports anything
+but C<ok>, dies with the name of the file and every problem that the check
+reported, one on each line.
+
+Returns Int, 1.
+
+    Trog::SQLite::integrity_check($dbh);
 
 =cut
 
@@ -220,8 +232,12 @@ sub integrity_check {
 
 =head2 apply($db, $file)
 
-Runs every statement in the SQL file C<$file> on the handle C<$db>, and returns
-1.  Dies if the file cannot be read, or if a statement fails.
+Runs every statement in the SQL file C<$file> on the handle C<$db>.  Dies if
+the file cannot be read, or if a statement fails.
+
+Returns Int, 1.
+
+    Trog::SQLite::apply( $dbh, 'schema/app.sql' );
 
 =cut
 
@@ -240,9 +256,11 @@ sub apply {
 
 =head2 updates($schema)
 
-Returns the update files of the schema file C<$schema>, as a list of
-C<[ $version, $path ]> pairs in the order of their versions.  See
+Finds the update files of the schema file C<$schema>.  See
 L</Schema updates>.
+
+Returns a list of ArrayRef, one C<[ $version, $path ]> pair for each update
+file, in the order of their versions.
 
 Dies if the versions have a gap, such as a C<v3> with no C<v2>, because then one
 of the files is misnamed or missing, and running the others would skip it.
@@ -287,9 +305,11 @@ sub updates {
 
 =head2 schema_version($db)
 
-Returns the version of the schema that the database of C<$db> records.  It makes
+Reads the version of the schema that the database of C<$db> records.  It makes
 the table that records it, with one row and a version of 0, if the database has
 none.
+
+Returns Int, the version.
 
     my $version = schema_version($db);
 
@@ -322,9 +342,10 @@ SQL
 =head2 update($db, $schema)
 
 Runs each update of C<$schema> that the database of C<$db> has not run, as
-L</Schema updates> says, and returns the version of the database afterwards.
-C<dbh> calls this.  Dies with the name of the file if an update fails, and that
-update then changes nothing.
+L</Schema updates> says.  C<dbh> calls this.  Dies with the name of the file
+if an update fails, and that update then changes nothing.
+
+Returns Int, the version of the database afterwards.
 
     my $version = update($db, $schema);
 
@@ -370,8 +391,12 @@ sub update {
 
 =head2 forget()
 
-Drops the cached handles and returns 1, so that the next C<dbh> for each file
-opens a new handle.  C<dbh> calls this itself in a forked child.
+Drops the cached handles, so that the next C<dbh> for each file opens a new
+handle.  C<dbh> calls this itself in a forked child.
+
+Returns Int, 1.
+
+    Trog::SQLite::forget();
 
 =cut
 
@@ -383,13 +408,17 @@ sub forget {
 
 =head2 transaction($db, $work)
 
-Runs the sub C<$work> in one transaction on the handle C<$db>, and returns 1.
+Runs the sub C<$work> in one transaction on the handle C<$db>.
 If C<$work> dies, the transaction is rolled back, and this dies with the error
 of C<$work>.
 
 If C<$db> is already in a transaction, C<$work> runs in that one, and the code
 that began it commits it or rolls it back.  So a sub that needs a transaction
 can call this whether or not its caller began one.
+
+Returns Int, 1.
+
+    Trog::SQLite::transaction( $dbh, sub { $dbh->do('DELETE FROM tags') } );
 
 =cut
 
@@ -416,7 +445,7 @@ sub transaction {
 =head2 do_with_update_hook($db, $hook, $sql, @bind)
 
 Runs C<$sql> with C<@bind> on the handle C<$db>, with the sub C<$hook> as its
-update hook, and returns what C<do> returns.  Then it puts back the update hook
+update hook.  Then it puts back the update hook
 that C<$db> had before, also when C<$sql> dies, and dies with that error.
 
 SQLite calls C<$hook> once for each row that the statement inserts, updates or
@@ -443,6 +472,8 @@ which it does without visiting the rows.
 The hook belongs to the handle, and C<dbh> gives every caller in a process the
 same handle for a file.  That is why the one before is put back.
 
+Returns Str, what C<do> returns: the number of rows, or C<0E0> for none.
+
 =cut
 
 sub do_with_update_hook {
@@ -458,9 +489,10 @@ sub do_with_update_hook {
     return $result;
 }
 
-=head2 bulk_insert($dbh, $table, \@keys, $action, @values)
+=head2 bulk_insert($db, $table, \@keys, $action, @values)
 
-Inserts C<@values> into the columns C<@keys> of C<$table>, and returns 1.
+Inserts C<@values> into the columns C<@keys> of C<$table>, with the handle
+C<$db>.
 C<@values> is one row after another, each with one value for each key:
 
     my @keys   = qw{A B C};
@@ -478,6 +510,10 @@ large C<@values> into batches that fit in memory.
 
 Dies if C<$action> is not one of those, if C<@keys> is empty, or if the number
 of values is not a multiple of the number of keys.
+
+Returns Int, 1.
+
+    Trog::SQLite::bulk_insert( $dbh, 'tags', [qw{post tag}], 'IGNORE', 1, 'perl', 1, 'sqlite' );
 
 =cut
 
