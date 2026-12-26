@@ -123,6 +123,13 @@ formats = #!perl
 # looks at the result.  The same functions as RequireCheckedSyscalls below.
 [ErrorHandling::RequireCheckedIndirectResults]
 exclude_functions = print
+# An IO::File->new, IO::Dir->new or $fh->open whose result nothing tests, and
+# a handle from one that stays open too long, where the end of the scope of
+# its lexical counts as the close.  RequireCheckedOpen and RequireBriefOpen
+# below ask the same of open, which .preferred_modules.ini bans for these
+# modules, and which they still judge where a ## no critic lets it through.
+[InputOutput::RequireCheckedIOOpen]
+[InputOutput::RequireBriefIOOpen]
 [ProhibitUseLib]
 [ProhibitUsageSubs]
 [RequireQwForLiteralLists]
